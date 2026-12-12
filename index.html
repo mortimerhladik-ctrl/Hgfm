@@ -573,13 +573,13 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     },
     done: function () { finishStep(); },
     skipSet: function () { S.pos++; if (S.pos >= S.steps.length) finishSession(); else enterStep(); },
-    abort: function () {
-      if (!window.confirm('Training abbrechen? Die Sätze dieser Einheit werden nicht gespeichert.')) return;
+    quit: function () { ui = { screen: 'quit', prev: ui }; render(); },
+    endEarly: function () { A.quit(); },
+    endSave: function () { finishSession(); },
+    resume: function () { ui = ui.prev; render(); },
+    discard: function () {
+      if (!window.confirm('Wirklich verwerfen? Diese Einheit wird nicht gespeichert und zählt nicht für die Rotation.')) return;
       S = null; dropTemps(); goHome();
-    },
-    endEarly: function () {
-      if (!window.confirm('Einheit jetzt beenden? Die erledigten Sätze werden gespeichert.')) return;
-      finishSession();
     },
     pauseAdd: function () { S.pauseEnd += 30000; S.pauseTotal += 30; S.beeped = false; tick(); },
     pauseGo: function () { enterStep(); },
@@ -773,7 +773,7 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
       seg += '<div class="seg"><div style="width:' + (tot ? Math.round(100 * done / tot) : 0) + '%"></div></div>';
     }
     var exNo = st ? exLabels(S.exs)[st.e] : '';
-    return '<div class="row fix"><div style="width:190px">' + backBtn('abort', 'Abbrechen') + '</div><div class="grow segs">' + seg + '</div><div style="width:190px;text-align:right;font-size:18px;font-weight:600" class="muted">' + esc(label) + (exNo ? ' · Übung ' + exNo : '') + '</div></div>';
+    return '<div class="row fix"><div style="width:190px">' + backBtn('quit', 'Beenden') + '</div><div class="grow segs">' + seg + '</div><div style="width:190px;text-align:right;font-size:18px;font-weight:600" class="muted">' + esc(label) + (exNo ? ' · Übung ' + exNo : '') + '</div></div>';
   }
   function stepper(label, valueHtml, minusA, plusA, editA) {
     return '<div class="step"><div class="row between"><div class="lbl">' + label + '</div><div class="muted" style="font-size:15px">Zahl antippen zum Eintippen</div></div><div class="row mt4"><button class="round" data-a="' + minusA + '" aria-label="weniger">' + IC.minus + '</button><div class="val num" data-a="' + editA + '">' + valueHtml + '</div><button class="round acc" data-a="' + plusA + '" aria-label="mehr">' + IC.plus + '</button></div></div>';
@@ -857,6 +857,24 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     h += '<div class="row mt16"><button class="btn soft mid grow" data-a="pauseAdd">+30 s</button><button class="btn mid grow ml16" data-a="pauseGo">Weiter</button></div>';
     h += '<div><button class="link mt8" style="text-decoration:underline" data-a="endEarly">Einheit beenden</button></div>';
     h += '</div></div>';
+    return h + '</div>';
+  };
+
+  SCREENS.quit = function () {
+    var done = 0, total = S.steps.length;
+    for (var i = 0; i < S.pids.length; i++) {
+      var lg = S.log[S.pids[i]];
+      for (var j = 0; j < lg.length; j++) for (var k = 0; k < lg[j].length; k++) if (lg[j][k]) done++;
+    }
+    var h = '<div class="screen col center" style="text-align:center">';
+    h += '<h1 class="h1">Einheit beenden?</h1>';
+    h += '<div class="muted mt12" style="font-size:22px">' + done + ' von ' + total + ' Sätzen erledigt' + (done ? '' : ' · ohne erledigten Satz wird nichts gespeichert') + '</div>';
+    h += '<div class="col mt28" style="width:520px">';
+    h += '<button class="btn' + (done ? '' : ' off') + '" data-a="endSave">Speichern und beenden</button>';
+    h += '<div class="muted mt8" style="font-size:17px">Zählt als erledigter ' + typeOf(S.unit) + '-Tag</div>';
+    h += '<button class="btn soft mid mt20" data-a="resume">Weiter trainieren</button>';
+    h += '<button class="link mt16" style="text-align:center;text-decoration:underline" data-a="discard">Verwerfen, nichts speichern</button>';
+    h += '</div>';
     return h + '</div>';
   };
 
