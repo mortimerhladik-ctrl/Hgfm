@@ -152,7 +152,32 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
   var TYPES = ['Push', 'Pull', 'Legs'];
   var VERS = ['A', 'B', 'C'];
   var PLAN_LABEL = { M: 'Plan von Mortimer', A: 'Plan von Anna', F: 'Freies Training', Z: 'Gemeinsamer Plan' };
-  var GUEST_COLORS = ['#D9CDBB', '#CDC6D8', '#C3D0C7', '#E0C9C2', '#D3D6B8', '#C6CFD9'];
+  var M_COLOR = '#A1A189', A_COLOR = '#C9D3D2';
+  var GUEST_COLORS = ['#D4A595', '#D8BE84', '#C2B6D6', '#DDB3BE', '#A9C4DE', '#B8AFA6'];
+  var PALETTE = [M_COLOR, A_COLOR].concat(GUEST_COLORS);
+  var PALETTE_NAMES = ['Lichen', 'Blaugrau', 'Terrakotta', 'Ocker', 'Lavendel', 'Rosé', 'Himmelblau', 'Taupe'];
+  // Farben, die eine Person nicht wählen darf: Gäste nicht die von Mortimer und Anna, die beiden nicht die des anderen
+  function blockedColors(pid) {
+    var m = db.profiles.mortimer.color, a = db.profiles.anna.color;
+    if (pid === 'mortimer') return [a];
+    if (pid === 'anna') return [m];
+    return [m, a];
+  }
+  function allowedColors(pid) {
+    var b = blockedColors(pid), r = [];
+    for (var i = 0; i < PALETTE.length; i++) if (b.indexOf(PALETTE[i]) < 0) r.push(i);
+    return r;
+  }
+  function swatches(pid, current, action, size) {
+    var idx = allowedColors(pid), h = '<div class="row" style="-webkit-flex-wrap:wrap;flex-wrap:wrap">';
+    for (var k = 0; k < idx.length; k++) {
+      var c = PALETTE[idx[k]], on = current === c;
+      h += '<button data-a="' + action + '" data-v="' + idx[k] + '" aria-label="' + PALETTE_NAMES[idx[k]] + '" style="width:' + size + 'px;height:' + size + 'px;border-radius:' + (size / 2) + 'px;margin:0 16px 12px 0;background:' + c + ';border:' + (on ? '5px solid ' + dark(c) : '1px solid #E4E1D6') + ';display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center">' + (on ? '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="' + dark(c) + '" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : '') + '</button>';
+    }
+    return h + '</div>';
+  }
+  var DARK = { '#A1A189': '#6B6B55', '#C9D3D2': '#5A7170', '#D4A595': '#8A5443', '#D8BE84': '#7A6226', '#C2B6D6': '#655880', '#DDB3BE': '#87505F', '#A9C4DE': '#43668A', '#B8AFA6': '#5E554C' };
+  function dark(c) { return DARK[c] || '#6B6B55'; }
   var DAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
   var MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
   var RING = 1193.8; // 2 * PI * 190
@@ -187,6 +212,12 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
       if (p && p.temp) { delete db.profiles[db.order[i]]; } else if (p) { keep.push(db.order[i]); }
     }
     db.order = keep;
+    var gi = 0;
+    for (var id in db.profiles) {
+      if (!db.profiles.hasOwnProperty(id)) continue;
+      var q = db.profiles[id];
+      if (q.guest && PALETTE.indexOf(q.color) < 0) { q.color = GUEST_COLORS[gi % GUEST_COLORS.length]; gi++; }
+    }
   })();
 
   /* ---------- Helfer ---------- */
@@ -384,8 +415,17 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     S = {
       planKey: ui.planKey, unit: ui.unit, pids: ui.pids.slice(), exs: exs,
       steps: buildSteps(exs, ui.pids), pos: 0, start: Date.now(),
-      log: {}, rest: {}, best: {}, newRec: []
+      log: {}, rest: {}, best: {}, newRec: [], colors: {}
     };
+    for (var c = 0; c < S.pids.length; c++) {
+      var col = P(S.pids[c]).color;
+      if (c > 0 && col === S.colors[S.pids[0]]) {
+        var annaC = db.profiles.anna.color;
+        if (annaC !== col) col = annaC;
+        else for (var q = 0; q < PALETTE.length; q++) if (PALETTE[q] !== col) { col = PALETTE[q]; break; }
+      }
+      S.colors[S.pids[c]] = col;
+    }
     for (var i = 0; i < S.pids.length; i++) {
       var arr = [];
       for (var j = 0; j < exs.length; j++) arr.push([]);
@@ -506,14 +546,17 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     home: function () { dropTemps(); goHome(); },
     solo: function (v) { openOverviewFor([v]); },
     guests: function () { ui = { screen: 'guests' }; render(); },
-    newGuest: function (v) { ui = { screen: 'guestForm', mode: v, plan: 'M', name: '', sel: ui.sel || [], back: ui.screen }; render(); },
+    newGuest: function (v) { ui = { screen: 'guestForm', mode: v, plan: 'M', name: '', color: PALETTE[allowedColors('guest')[guests().length % allowedColors('guest').length]], sel: ui.sel || [], back: ui.screen }; render(); },
     planChoice: function (v) { var f = document.getElementById('gName'); if (f) ui.name = f.value; ui.plan = v; render(); },
+    colorChoice: function (v) { var f = document.getElementById('gName'); if (f) ui.name = f.value; ui.color = PALETTE[+v]; render(); },
+    colorScreen: function () { ui.screen = 'color'; render(); },
+    setColor: function (v) { var p = P(ui.pid); p.color = PALETTE[+v]; save(); ui.screen = 'profile'; render(); },
     saveGuest: function () {
       var f = document.getElementById('gName'), name = f ? f.value.replace(/^\s+|\s+$/g, '') : '';
       var temp = ui.mode === 'temp';
       if (!temp && !name) { window.alert('Bitte einen Namen eingeben.'); return; }
       var id = 'g' + Date.now();
-      var p = { id: id, name: name || 'Gast', color: GUEST_COLORS[guests().length % GUEST_COLORS.length], guest: true, plan: ui.plan, rot: ui.plan === 'F' ? null : { round: 0, done: {} }, temp: temp };
+      var p = { id: id, name: name || 'Gast', color: ui.color, guest: true, plan: ui.plan, rot: ui.plan === 'F' ? null : { round: 0, done: {} }, temp: temp };
       db.profiles[id] = p;
       db.order.push(id);
       if (!temp) save();
@@ -681,6 +724,7 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     var opts = [['M', 'Plan von Mortimer'], ['A', 'Plan von Anna'], ['F', 'Frei wählen']];
     for (var i = 0; i < opts.length; i++) h += '<button class="' + (ui.plan === opts[i][0] ? 'on' : '') + '" data-a="planChoice" data-v="' + opts[i][0] + '">' + opts[i][1] + '</button>';
     h += '</div>';
+    h += '<div class="eyebrow mt24">Farbe</div><div class="mt8">' + swatches('guest', ui.color, 'colorChoice', 76) + '</div>';
     h += '<button class="btn mt28" style="width:100%" data-a="saveGuest">' + (temp ? 'Weiter' : 'Speichern') + '</button>';
     h += '</div>';
     return h + '</div>';
@@ -765,18 +809,18 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     return h + '</div></div>';
   };
 
-  function topBar(label) {
+  function topBar(label, barColor) {
     var exCount = S.exs.length, seg = '', st = S.steps[S.pos];
     for (var i = 0; i < exCount; i++) {
       var tot = 0, done = 0;
       for (var k = 0; k < S.steps.length; k++) if (S.steps[k].e === i) { tot++; if (k < S.pos) done++; }
-      seg += '<div class="seg"><div style="width:' + (tot ? Math.round(100 * done / tot) : 0) + '%"></div></div>';
+      seg += '<div class="seg"><div style="width:' + (tot ? Math.round(100 * done / tot) : 0) + '%' + (barColor ? ';background:' + barColor : '') + '"></div></div>';
     }
     var exNo = st ? exLabels(S.exs)[st.e] : '';
     return '<div class="row fix"><div style="width:190px">' + backBtn('quit', 'Beenden') + '</div><div class="grow segs">' + seg + '</div><div style="width:190px;text-align:right;font-size:18px;font-weight:600" class="muted">' + esc(label) + (exNo ? ' · Übung ' + exNo : '') + '</div></div>';
   }
-  function stepper(label, valueHtml, minusA, plusA, editA) {
-    return '<div class="step"><div class="row between"><div class="lbl">' + label + '</div><div class="muted" style="font-size:15px">Zahl antippen zum Eintippen</div></div><div class="row mt4"><button class="round" data-a="' + minusA + '" aria-label="weniger">' + IC.minus + '</button><div class="val num" data-a="' + editA + '">' + valueHtml + '</div><button class="round acc" data-a="' + plusA + '" aria-label="mehr">' + IC.plus + '</button></div></div>';
+  function stepper(label, valueHtml, minusA, plusA, editA, accColor) {
+    return '<div class="step"><div class="row between"><div class="lbl">' + label + '</div><div class="muted" style="font-size:15px">Zahl antippen zum Eintippen</div></div><div class="row mt4"><button class="round" data-a="' + minusA + '" aria-label="weniger">' + IC.minus + '</button><div class="val num" data-a="' + editA + '">' + valueHtml + '</div><button class="round acc" data-a="' + plusA + '" aria-label="mehr"' + (accColor ? ' style="background:' + accColor + '"' : '') + '>' + IC.plus + '</button></div></div>';
   }
 
   SCREENS.set = function () {
@@ -784,22 +828,23 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     var last = lastSets(st.p, ex.n), ls = last ? (last.sets[st.s - 1] || null) : null;
     var w = S.cur.w, r = S.cur.r, timed = has(ex, 't');
     var partner = partnerOf(S.exs, st.e);
-    var h = '<div class="screen">' + topBar(S.unit);
+    var pc = tog ? S.colors[st.p] : null, pd = tog ? dark(pc) : null;
+    var h = '<div class="screen">' + topBar(S.unit, pd);
     h += '<div class="row grow mt20" style="-webkit-align-items:stretch;align-items:stretch">';
     // links
     h += '<div class="col grow">';
     var sub = 'Satz ' + st.s + ' von ' + ex.s + ' · Ziel ' + range(ex) + (timed ? ' s' : ' Wdh') + sideLabel(ex) + (ex.hint ? ' · ' + esc(ex.hint) : '');
     if (tog) {
-      h += '<div class="banner row fix" style="background:' + p.color + '">' + '<div class="avatar s" style="background:#fff">' + initial(p) + '</div><div class="grow ml16"><div style="font-size:36px;font-weight:800;line-height:1.1">' + esc(p.name) + ' ist dran</div><div style="font-size:19px;font-weight:600" class="mt4">' + esc(ex.n) + '</div></div></div>';
-      h += '<div class="row fix mt12" style="font-size:19px"><span class="muted grow">' + sub + '</span><span id="ownRest" style="font-weight:700;color:#6B6B55"></span></div>';
+      h += '<div class="banner row fix" style="background:' + pc + '">' + '<div class="avatar s" style="background:#fff">' + initial(p) + '</div><div class="grow ml16"><div style="font-size:36px;font-weight:800;line-height:1.1">' + esc(p.name) + ' ist dran</div><div style="font-size:19px;font-weight:600" class="mt4">' + esc(ex.n) + '</div></div></div>';
+      h += '<div class="row fix mt12" style="font-size:19px"><span class="muted grow">' + sub + '</span><span id="ownRest" style="font-weight:700;color:' + pd + '"></span></div>';
     } else {
       h += '<h1 class="h1 fix" style="font-size:' + (ex.n.length > 30 ? 34 : 42) + 'px">' + esc(ex.n) + '</h1>';
       h += '<div class="muted mt8 fix" style="font-size:20px">' + sub + '</div>';
     }
     if (partner && !tog) h += '<div class="row mt8 fix" style="font-size:17px;font-weight:600;color:#6B6B55">' + IC.swap + '<span class="ml8">Supersatz mit ' + esc(partner.n) + '</span></div>';
     var steppers = '';
-    if (ex.step > 0) steppers += stepper(has(ex, 'w') ? 'Zusatzgewicht' : 'Gewicht', fmt(w) + '<small>kg</small>', 'wMinus', 'wPlus', 'editW');
-    steppers += (steppers ? '<div class="mt12"></div>' : '') + stepper(timed ? 'Sekunden' : 'Wiederholungen', r + (timed ? '<small>s</small>' : ''), 'rMinus', 'rPlus', 'editR');
+    if (ex.step > 0) steppers += stepper(has(ex, 'w') ? 'Zusatzgewicht' : 'Gewicht', fmt(w) + '<small>kg</small>', 'wMinus', 'wPlus', 'editW', pc);
+    steppers += (steppers ? '<div class="mt12"></div>' : '') + stepper(timed ? 'Sekunden' : 'Wiederholungen', r + (timed ? '<small>s</small>' : ''), 'rMinus', 'rPlus', 'editR', pc);
     h += '<div class="mt16 fix">' + steppers + '</div>';
     var badge = '';
     if (ls) {
@@ -815,8 +860,8 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
       var other = S.pids[0] === st.p ? S.pids[1] : S.pids[0], op = P(other), nxt = null;
       for (var k = S.pos + 1; k < S.steps.length; k++) if (S.steps[k].p === other) { nxt = S.steps[k]; break; }
       h += '<div class="card col" style="-webkit-align-items:center;align-items:center;padding:20px">';
-      h += '<div class="row" style="width:100%">' + avatar(op, 'xs') + '<div class="ml12"><div class="muted" style="font-size:15px;font-weight:600">Danach</div><div style="font-size:22px;font-weight:800">' + esc(op.name) + '</div></div></div>';
-      h += '<div style="position:relative;width:170px;height:170px" class="mt12"><svg width="170" height="170" viewBox="0 0 180 180"><circle cx="90" cy="90" r="78" fill="none" stroke="#E4E1D6" stroke-width="12"/><circle id="oRing" cx="90" cy="90" r="78" fill="none" stroke="#6B6B55" stroke-width="12" stroke-linecap="round" stroke-dasharray="490.1" stroke-dashoffset="490.1" transform="rotate(-90 90 90)"/></svg><div class="col center" style="position:absolute;top:0;left:0;right:0;bottom:0"><div class="muted" style="font-size:15px;font-weight:600">Pause</div><div id="oLeft" class="num" style="font-size:40px;font-weight:800">–</div></div></div>';
+      h += '<div class="row" style="width:100%"><div class="avatar xs" style="background:' + S.colors[other] + '">' + initial(op) + '</div>' + '<div class="ml12"><div class="muted" style="font-size:15px;font-weight:600">Danach</div><div style="font-size:22px;font-weight:800">' + esc(op.name) + '</div></div></div>';
+      h += '<div style="position:relative;width:170px;height:170px" class="mt12"><svg width="170" height="170" viewBox="0 0 180 180"><circle cx="90" cy="90" r="78" fill="none" stroke="#E4E1D6" stroke-width="12"/><circle id="oRing" cx="90" cy="90" r="78" fill="none" stroke="' + pd + '" stroke-width="12" stroke-linecap="round" stroke-dasharray="490.1" stroke-dashoffset="490.1" transform="rotate(-90 90 90)"/></svg><div class="col center" style="position:absolute;top:0;left:0;right:0;bottom:0"><div class="muted" style="font-size:15px;font-weight:600">Pause</div><div id="oLeft" class="num" style="font-size:40px;font-weight:800">–</div></div></div>';
       if (nxt) { var pf = guessNext(nxt); h += '<div class="mt12" style="font-size:17px;text-align:center"><span class="muted">Nächster Satz:</span><br><b>' + esc(S.exs[nxt.e].n) + '</b><br><span class="num">' + pf + '</span></div>'; }
       h += '</div>';
     } else {
@@ -835,7 +880,7 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     }
     h += '<div class="grow"></div>';
     var nextP = S.steps[S.pos + 1] ? P(S.steps[S.pos + 1].p) : null;
-    h += '<button class="btn" style="height:116px" data-a="done"><span>' + IC.checkBig + '</span><span class="ml12" style="text-align:left">Satz fertig' + (tog && nextP && nextP.id !== st.p ? '<span class="sub">dann ' + esc(nextP.name) + '</span>' : '') + '</span></button>';
+    h += '<button class="btn" style="height:116px' + (pc ? ';background:' + pc : '') + '" data-a="done"><span>' + IC.checkBig + '</span><span class="ml12" style="text-align:left">Satz fertig' + (tog && nextP && nextP.id !== st.p ? '<span class="sub">dann ' + esc(nextP.name) + '</span>' : '') + '</span></button>';
     h += '<button class="link mt8" style="text-align:center" data-a="skipSet">Satz überspringen</button>';
     h += '</div></div>';
     return h + '</div>';
@@ -880,7 +925,7 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
 
   SCREENS.record = function () {
     var r = ui.rec, p = P(r.pid), tog = S && S.pids.length > 1;
-    var h = '<div class="screen recscreen col center" style="text-align:center">';
+    var h = '<div class="screen recscreen col center" style="text-align:center' + (tog ? ';background:' + S.colors[r.pid] : '') + '">';
     h += '<div class="avatar" style="width:150px;height:150px;border-radius:75px;background:#F3F1EA">' + IC.trophy + '</div>';
     h += '<div class="mt24" style="font-size:24px;font-weight:800;letter-spacing:.04em;text-transform:uppercase">Neuer Rekord' + (tog ? ' · ' + esc(p.name) : '') + '</div>';
     h += '<h1 class="h1 mt8" style="font-size:' + (r.n.length > 28 ? 44 : 60) + 'px">' + esc(r.n) + '</h1>';
@@ -935,7 +980,7 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     ui.recNames = keys;
     var h = '<div class="screen"><div class="fix">' + backBtn('profiles', 'Profile') + '</div><div class="row grow mt12" style="-webkit-align-items:stretch;align-items:stretch">';
     h += '<div class="col fix" style="width:300px">' + avatar(p) + '<h1 class="h1 mt16">' + esc(p.name) + '</h1><div class="muted mt8" style="font-size:19px">' + PLAN_LABEL[p.plan] + '</div>';
-    h += '<div class="card mt24"><div class="muted" style="font-size:16px">Fällig</div><div style="font-size:28px;font-weight:800">' + (dueUnit(p) || '–') + '</div><div class="muted mt12" style="font-size:16px">Einheiten</div><div style="font-size:28px;font-weight:800">' + count + '</div><div class="muted mt12" style="font-size:16px">Zuletzt</div><div style="font-size:24px;font-weight:800">' + (lastDate ? shortDate(lastDate) : '–') + '</div></div></div>';
+    h += '<div class="card mt24"><div class="muted" style="font-size:16px">Fällig</div><div style="font-size:28px;font-weight:800">' + (dueUnit(p) || '–') + '</div><div class="muted mt12" style="font-size:16px">Einheiten</div><div style="font-size:28px;font-weight:800">' + count + '</div><div class="muted mt12" style="font-size:16px">Zuletzt</div><div style="font-size:24px;font-weight:800">' + (lastDate ? shortDate(lastDate) : '–') + '</div></div><button class="btn soft mid mt16" data-a="colorScreen"><span style="width:28px;height:28px;border-radius:14px;margin-right:12px;background:' + p.color + ';border:2px solid #fff"></span>Farbe ändern</button></div>';
     h += '<div class="card grow scroll ml24" style="padding:8px 24px"><div style="font-size:20px;font-weight:800;padding:10px 4px">Rekorde (geschätztes 1RM)</div>';
     if (!keys.length) h += '<div class="muted" style="font-size:19px;padding:10px 4px">Noch keine Rekorde. Sie entstehen ab dem zweiten Training einer Übung.</div>';
     for (i = 0; i < keys.length; i++) {
@@ -943,6 +988,16 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
       h += '<button class="recrow" data-a="exercise" data-v="' + i + '"><div class="grow"><div class="exname">' + esc(keys[i]) + '</div><div class="exsub">' + fmt(r.w) + ' kg × ' + r.r + ' · ' + shortDate(r.date) + '</div></div><div class="num" style="font-size:26px;font-weight:800">' + fmt(r.e) + ' kg</div><span class="ml12">' + IC.next + '</span></button>';
     }
     return h + '</div></div></div>';
+  };
+
+  SCREENS.color = function () {
+    var p = P(ui.pid);
+    var h = '<div class="screen"><div class="fix">' + backBtn('backProfile', esc(p.name)) + '</div>';
+    h += '<h1 class="h1 mt8 fix">Farbe für ' + esc(p.name) + '</h1>';
+    h += '<div class="muted mt8 fix" style="font-size:20px">Verlauf und Rekorde bleiben erhalten.' + (p.guest ? ' Die Farben von Mortimer und Anna sind nicht wählbar.' : ' Die Farbe von ' + (p.id === 'mortimer' ? 'Anna' : 'Mortimer') + ' ist nicht wählbar.') + '</div>';
+    h += '<div class="mt28 fix">' + swatches(p.id, p.color, 'setColor', 96) + '</div>';
+    h += '<div class="row mt20 fix">' + avatar(p) + '<div class="ml20" style="font-size:22px;font-weight:700">Aktuell: ' + PALETTE_NAMES[PALETTE.indexOf(p.color)] + '</div></div>';
+    return h + '</div>';
   };
 
   SCREENS.exercise = function () {
