@@ -531,6 +531,34 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     S = null;
     render();
   }
+  // Rotation, gemeinsame Rotation und Rekorde vollständig aus dem Verlauf neu aufbauen
+  function recompute() {
+    var id, i, j, k;
+    for (id in db.profiles) if (db.profiles.hasOwnProperty(id) && db.profiles[id].plan !== 'F') db.profiles[id].rot = { round: 0, done: {} };
+    db.shared = { Push: 0, Pull: 0, Legs: 0 };
+    db.records = {};
+    for (i = 0; i < db.history.length; i++) {
+      var hs = db.history[i], type = typeOf(hs.unit);
+      for (j = 0; j < hs.pids.length; j++) if (P(hs.pids[j])) markDone(P(hs.pids[j]), type);
+      if (hs.planKey === 'Z') db.shared[type] = (db.shared[type] + 1) % 3;
+      for (id in hs.entries) {
+        if (!hs.entries.hasOwnProperty(id)) continue;
+        var en = hs.entries[id];
+        for (j = 0; j < en.length; j++) {
+          if (has(exInfo(en[j].n), 't')) continue;
+          for (k = 0; k < en[j].sets.length; k++) {
+            var st = en[j].sets[k];
+            if (st.w <= 0 || st.r < 1 || st.r > 12) continue;
+            var e = e1rm(st.w, st.r);
+            if (!db.records[id]) db.records[id] = {};
+            var cur = db.records[id][en[j].n];
+            if (!cur || e > cur.e) db.records[id][en[j].n] = { e: e, w: st.w, r: st.r, date: hs.date };
+          }
+        }
+      }
+    }
+  }
+
   function dropTemps() {
     var keep = [];
     for (var i = 0; i < db.order.length; i++) {
@@ -629,8 +657,25 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     recordGo: function () { go(ui.next); },
     summaryDone: function () { dropTemps(); goHome(); },
     profiles: function () { ui = { screen: 'profiles' }; render(); },
-    profile: function (v) { ui = { screen: 'profile', pid: v }; render(); },
-    exercise: function (v) { ui.screen = 'exercise'; ui.ex = ui.recNames[+v]; render(); },
+    profile: function (v) { ui = { screen: 'profile', pid: v, tab: 'ex' }; render(); },
+    ptab: function (v) { ui.tab = v; render(); },
+    exercise: function (v) { ui.screen = 'exercise'; ui.ex = ui.exNames[+v]; render(); },
+    session: function (v) { ui.screen = 'session'; ui.sid = +v; render(); },
+    delSession: function () {
+      var hs = db.history[ui.sid], p = P(ui.pid);
+      if (!hs || !window.confirm('Diese Einheit (' + hs.unit + ', ' + shortDate(hs.date) + ') aus dem Verlauf von ' + p.name + ' löschen? Rekorde und fällige Einheit werden neu berechnet.')) return;
+      delete hs.entries[p.id];
+      var keep = [];
+      for (var i = 0; i < hs.pids.length; i++) if (hs.pids[i] !== p.id) keep.push(hs.pids[i]);
+      hs.pids = keep;
+      var anyLeft = false;
+      for (var k in hs.entries) if (hs.entries.hasOwnProperty(k)) anyLeft = true;
+      if (!anyLeft || !keep.length) db.history.splice(ui.sid, 1);
+      recompute();
+      save();
+      ui.screen = 'profile'; ui.tab = 'hist';
+      render();
+    },
     backProfile: function () { ui.screen = 'profile'; render(); },
     data: function () { ui = { screen: 'data' }; render(); },
     selectAll: function () { var t = document.getElementById('exportBox'); if (t) { t.focus(); t.setSelectionRange(0, t.value.length); } },
@@ -974,20 +1019,75 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
     return h + '</div></div></div>';
   };
 
+  function exInfo(name) {
+    for (var k in PLANS) for (var u in PLANS[k]) for (var i = 0; i < PLANS[k][u].length; i++) if (PLANS[k][u][i].n === name) return PLANS[k][u][i];
+    return { n: name, f: '', step: 1 };
+  }
+  function exerciseNames(pid) {
+    var seen = {}, list = [];
+    for (var i = db.history.length - 1; i >= 0; i--) {
+      var en = db.history[i].entries[pid];
+      if (!en) continue;
+      for (var j = 0; j < en.length; j++) if (!seen[en[j].n]) { seen[en[j].n] = db.history[i].date; list.push({ n: en[j].n, d: db.history[i].date }); }
+    }
+    list.sort(function (a, b) { return a.n < b.n ? -1 : a.n > b.n ? 1 : 0; });
+    return list;
+  }
+  var WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  function dayDate(iso) { var d = new Date(iso); return WD[d.getDay()] + ', ' + shortDate(iso); }
+
   SCREENS.profile = function () {
-    var p = P(ui.pid), recs = db.records[p.id] || {}, keys = Object.keys(recs).sort(), count = 0, lastDate = null;
-    for (var i = 0; i < db.history.length; i++) if (db.history[i].entries[p.id]) { count++; lastDate = db.history[i].date; }
-    ui.recNames = keys;
+    var p = P(ui.pid), recs = db.records[p.id] || {}, count = 0, lastDate = null, i;
+    for (i = 0; i < db.history.length; i++) if (db.history[i].entries[p.id]) { count++; lastDate = db.history[i].date; }
+    var tab = ui.tab || 'ex';
     var h = '<div class="screen"><div class="fix">' + backBtn('profiles', 'Profile') + '</div><div class="row grow mt12" style="-webkit-align-items:stretch;align-items:stretch">';
     h += '<div class="col fix" style="width:300px">' + avatar(p) + '<h1 class="h1 mt16">' + esc(p.name) + '</h1><div class="muted mt8" style="font-size:19px">' + PLAN_LABEL[p.plan] + '</div>';
     h += '<div class="card mt24"><div class="muted" style="font-size:16px">Fällig</div><div style="font-size:28px;font-weight:800">' + (dueUnit(p) || '–') + '</div><div class="muted mt12" style="font-size:16px">Einheiten</div><div style="font-size:28px;font-weight:800">' + count + '</div><div class="muted mt12" style="font-size:16px">Zuletzt</div><div style="font-size:24px;font-weight:800">' + (lastDate ? shortDate(lastDate) : '–') + '</div></div><button class="btn soft mid mt16" data-a="colorScreen"><span style="width:28px;height:28px;border-radius:14px;margin-right:12px;background:' + p.color + ';border:2px solid #fff"></span>Farbe ändern</button></div>';
-    h += '<div class="card grow scroll ml24" style="padding:8px 24px"><div style="font-size:20px;font-weight:800;padding:10px 4px">Rekorde (geschätztes 1RM)</div>';
-    if (!keys.length) h += '<div class="muted" style="font-size:19px;padding:10px 4px">Noch keine Rekorde. Sie entstehen ab dem zweiten Training einer Übung.</div>';
-    for (i = 0; i < keys.length; i++) {
-      var r = recs[keys[i]];
-      h += '<button class="recrow" data-a="exercise" data-v="' + i + '"><div class="grow"><div class="exname">' + esc(keys[i]) + '</div><div class="exsub">' + fmt(r.w) + ' kg × ' + r.r + ' · ' + shortDate(r.date) + '</div></div><div class="num" style="font-size:26px;font-weight:800">' + fmt(r.e) + ' kg</div><span class="ml12">' + IC.next + '</span></button>';
+    h += '<div class="col grow ml24">';
+    h += '<div class="choice fix" style="margin:0 -6px 14px"><button style="height:64px;margin:0 6px" class="' + (tab === 'ex' ? 'on' : '') + '" data-a="ptab" data-v="ex">Übungen &amp; Rekorde</button><button style="height:64px;margin:0 6px" class="' + (tab === 'hist' ? 'on' : '') + '" data-a="ptab" data-v="hist">Verlauf</button></div>';
+    h += '<div class="card grow scroll" style="padding:4px 24px">';
+    if (tab === 'ex') {
+      var list = exerciseNames(p.id);
+      ui.exNames = [];
+      if (!list.length) h += '<div class="muted" style="font-size:19px;padding:16px 4px">Noch keine Übungen trainiert.</div>';
+      for (i = 0; i < list.length; i++) {
+        var r = recs[list[i].n];
+        ui.exNames.push(list[i].n);
+        h += '<button class="recrow" data-a="exercise" data-v="' + i + '"><div class="grow"><div class="exname">' + esc(list[i].n) + '</div><div class="exsub">' + (r ? 'Rekord ' + fmt(r.w) + ' kg × ' + r.r + ' am ' + shortDate(r.date) : 'zuletzt ' + shortDate(list[i].d)) + '</div></div>' + (r ? '<div class="num" style="font-size:24px;font-weight:800;text-align:right">' + fmt(r.e) + ' kg<div class="muted" style="font-size:13px;font-weight:600">1RM geschätzt</div></div>' : '') + '<span class="ml12">' + IC.next + '</span></button>';
+      }
+    } else {
+      var any = false;
+      for (i = db.history.length - 1; i >= 0; i--) {
+        var hs = db.history[i], en = hs.entries[p.id];
+        if (!en) continue;
+        any = true;
+        var sets = 0;
+        for (var j = 0; j < en.length; j++) sets += en[j].sets.length;
+        var partners = [];
+        for (j = 0; j < hs.pids.length; j++) if (hs.pids[j] !== p.id && P(hs.pids[j])) partners.push(esc(P(hs.pids[j]).name));
+        h += '<button class="recrow" data-a="session" data-v="' + i + '"><div class="grow"><div class="exname">' + dayDate(hs.date) + ' · ' + esc(hs.unit) + '</div><div class="exsub">' + sets + ' Sätze · ' + Math.round(hs.dur / 60) + ' min' + (partners.length ? ' · mit ' + partners.join(', ') : '') + '</div></div><span class="ml12">' + IC.next + '</span></button>';
+      }
+      if (!any) h += '<div class="muted" style="font-size:19px;padding:16px 4px">Noch keine Einheiten.</div>';
     }
-    return h + '</div></div></div>';
+    return h + '</div></div></div></div>';
+  };
+
+  SCREENS.session = function () {
+    var p = P(ui.pid), hs = db.history[ui.sid], en = hs ? hs.entries[p.id] : null;
+    var h = '<div class="screen"><div class="fix">' + backBtn('backProfile', esc(p.name)) + '</div>';
+    if (!en) return h + '<h1 class="h1 mt8">Einheit nicht gefunden</h1></div>';
+    var partners = [];
+    for (var j = 0; j < hs.pids.length; j++) if (hs.pids[j] !== p.id && P(hs.pids[j])) partners.push(esc(P(hs.pids[j]).name));
+    var d = new Date(hs.date);
+    h += '<div class="row fix mt8"><div class="grow"><div class="eyebrow">' + DAYS[d.getDay()] + ', ' + d.getDate() + '. ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear() + ' · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ' Uhr</div><h1 class="h1 mt8">' + esc(hs.unit) + '</h1><div class="muted mt8" style="font-size:19px">' + PLAN_LABEL[hs.planKey] + ' · ' + Math.round(hs.dur / 60) + ' min' + (partners.length ? ' · mit ' + partners.join(', ') : '') + '</div></div>';
+    h += '<button class="btn white mid" style="padding:0 26px;color:#8A3B2E" data-a="delSession">Einheit löschen</button></div>';
+    h += '<div class="card grow scroll mt20" style="padding:4px 24px">';
+    for (j = 0; j < en.length; j++) {
+      var ex = exInfo(en[j].n), t = [];
+      for (var k = 0; k < en[j].sets.length; k++) t.push('<span style="display:inline-block;margin:4px 22px 4px 0">' + (k + 1) + '. ' + setText(ex, en[j].sets[k].w, en[j].sets[k].r) + '</span>');
+      h += '<div class="exrow" style="display:block"><div class="exname">' + esc(en[j].n) + '</div><div class="num mt4" style="font-size:19px">' + t.join('') + '</div></div>';
+    }
+    return h + '</div></div>';
   };
 
   SCREENS.color = function () {
@@ -1001,43 +1101,67 @@ textarea.data{width:100%;height:150px;border:1px solid #E4E1D6;border-radius:18p
   };
 
   SCREENS.exercise = function () {
-    var p = P(ui.pid), name = ui.ex, pts = [], rows = [];
-    for (var i = 0; i < db.history.length; i++) {
+    var p = P(ui.pid), name = ui.ex, ex = exInfo(name), rows = [], i, j, k;
+    for (i = 0; i < db.history.length; i++) {
       var en = db.history[i].entries[p.id];
       if (!en) continue;
-      for (var j = 0; j < en.length; j++) if (en[j].n === name) {
-        var best = 0;
-        for (var k = 0; k < en[j].sets.length; k++) best = Math.max(best, en[j].sets[k].r <= 12 ? e1rm(en[j].sets[k].w, en[j].sets[k].r) : 0);
-        if (best > 0) pts.push({ d: db.history[i].date, v: best });
-        rows.push({ d: db.history[i].date, sets: en[j].sets });
-      }
+      for (j = 0; j < en.length; j++) if (en[j].n === name) rows.push({ d: db.history[i].date, sets: en[j].sets });
     }
-    var h = '<div class="screen"><div class="fix">' + backBtn('backProfile', esc(p.name)) + '</div><h1 class="h1 mt8 fix" style="font-size:40px">' + esc(name) + '</h1>';
-    h += '<div class="row grow mt20" style="-webkit-align-items:stretch;align-items:stretch"><div class="card grow col"><div style="font-size:18px;font-weight:700" class="muted">Geschätztes 1RM pro Einheit</div><div class="grow mt12">' + chart(pts) + '</div></div>';
-    h += '<div class="card scroll fix ml24" style="width:330px;padding:8px 20px"><div style="font-size:18px;font-weight:800;padding:10px 0">Letzte Einheiten</div>';
-    for (i = rows.length - 1; i >= 0 && i >= rows.length - 8; i--) {
+    var weighted = false;
+    for (i = 0; i < rows.length; i++) for (k = 0; k < rows[i].sets.length; k++) if (rows[i].sets[k].w > 0 && rows[i].sets[k].r <= 12 && !has(ex, 't')) weighted = true;
+    var pts = [];
+    for (i = 0; i < rows.length; i++) {
+      var best = 0;
+      for (k = 0; k < rows[i].sets.length; k++) {
+        var st = rows[i].sets[k];
+        best = Math.max(best, weighted ? (st.r <= 12 ? e1rm(st.w, st.r) : 0) : st.r);
+      }
+      if (best > 0) pts.push({ d: rows[i].d, v: best });
+    }
+    var unitTxt = weighted ? 'kg' : (has(ex, 't') ? 's' : 'Wdh');
+    var title = weighted ? 'Geschätztes 1RM pro Einheit (kg)' : (has(ex, 't') ? 'Längste Haltezeit pro Einheit (s)' : 'Meiste Wiederholungen pro Einheit');
+    var h = '<div class="screen"><div class="fix">' + backBtn('backProfile', esc(p.name)) + '</div><h1 class="h1 mt8 fix" style="font-size:' + (name.length > 30 ? 32 : 40) + 'px">' + esc(name) + '</h1>';
+    h += '<div class="row grow mt20" style="-webkit-align-items:stretch;align-items:stretch"><div class="card grow col"><div style="font-size:18px;font-weight:700" class="muted">' + title + '</div><div class="grow mt12" style="min-height:0">' + chart(pts, unitTxt) + '</div></div>';
+    h += '<div class="card scroll fix ml24" style="width:320px;padding:8px 20px"><div style="font-size:18px;font-weight:800;padding:10px 0">Letzte Einheiten</div>';
+    for (i = rows.length - 1; i >= 0 && i >= rows.length - 10; i--) {
       var t = [];
-      for (k = 0; k < rows[i].sets.length; k++) t.push(fmt(rows[i].sets[k].w) + '×' + rows[i].sets[k].r);
-      h += '<div class="exrow" style="display:block"><div style="font-weight:800;font-size:17px">' + shortDate(rows[i].d) + '</div><div class="num mt4" style="font-size:17px">' + t.join('  ') + '</div></div>';
+      for (k = 0; k < rows[i].sets.length; k++) t.push(setText(ex, rows[i].sets[k].w, rows[i].sets[k].r));
+      h += '<div class="exrow" style="display:block"><div style="font-weight:800;font-size:17px">' + dayDate(rows[i].d) + '</div><div class="num mt4" style="font-size:16px;line-height:1.5">' + t.join('<br>') + '</div></div>';
     }
     if (!rows.length) h += '<div class="muted">Noch keine Einträge.</div>';
     return h + '</div></div></div>';
   };
-  function chart(pts) {
-    if (pts.length < 2) return '<div class="muted" style="font-size:19px">Der Verlauf erscheint ab zwei Einheiten mit Gewicht.</div>';
-    var W = 560, H = 380, pl = 60, pr = 20, pt = 20, pb = 40, min = Infinity, max = -Infinity, i;
-    for (i = 0; i < pts.length; i++) { min = Math.min(min, pts[i].v); max = Math.max(max, pts[i].v); }
-    if (max - min < 2) { min -= 1; max += 1; }
-    var x = function (k) { return pl + (W - pl - pr) * k / (pts.length - 1); };
-    var y = function (v) { return pt + (H - pt - pb) * (1 - (v - min) / (max - min)); };
+  function niceStep(range) {
+    var raw = range / 4, mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), n = raw / mag;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
+  }
+  function chart(pts, unitTxt) {
+    if (pts.length < 2) return '<div class="muted" style="font-size:19px">Der Graph erscheint ab zwei Einheiten mit dieser Übung.</div>';
+    var W = 600, H = 400, pl = 58, pr = 24, pt = 34, pb = 46, i;
+    var min = Infinity, max = -Infinity, t0 = new Date(pts[0].d).getTime(), t1 = new Date(pts[pts.length - 1].d).getTime(), bi = 0;
+    for (i = 0; i < pts.length; i++) { min = Math.min(min, pts[i].v); max = Math.max(max, pts[i].v); if (pts[i].v >= pts[bi].v) bi = i; }
+    var step = niceStep(Math.max(max - min, 4));
+    var lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+    if (hi === lo) hi = lo + step;
+    if (t1 === t0) t1 = t0 + 86400000;
+    var x = function (iso) { return pl + (W - pl - pr) * (new Date(iso).getTime() - t0) / (t1 - t0); };
+    var y = function (v) { return pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo)); };
+    var s = '<svg width="100%" height="100%" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Verlauf">';
+    for (var v = lo; v <= hi + 0.0001; v += step) {
+      s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" stroke="#E4E1D6"/>';
+      s += '<text x="' + (pl - 10) + '" y="' + (y(v) + 5).toFixed(1) + '" text-anchor="end" font-size="15" fill="#5C5D52">' + fmt(v) + '</text>';
+    }
+    var nT = Math.min(5, pts.length);
+    for (i = 0; i < nT; i++) {
+      var tt = t0 + (t1 - t0) * i / (nT - 1), dd = new Date(tt);
+      s += '<text x="' + x(dd.toISOString()).toFixed(1) + '" y="' + (H - 14) + '" text-anchor="' + (i === 0 ? 'start' : i === nT - 1 ? 'end' : 'middle') + '" font-size="15" fill="#5C5D52">' + dd.getDate() + '.' + (dd.getMonth() + 1) + '.</text>';
+    }
     var path = '';
-    for (i = 0; i < pts.length; i++) path += (i ? ' L' : 'M') + x(i).toFixed(1) + ' ' + y(pts[i].v).toFixed(1);
-    var s = '<svg width="100%" height="100%" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">';
-    s += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(max) + '" y2="' + y(max) + '" stroke="#E4E1D6"/><line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(min) + '" y2="' + y(min) + '" stroke="#E4E1D6"/>';
-    s += '<text x="' + (pl - 10) + '" y="' + (y(max) + 5) + '" text-anchor="end" font-size="15" fill="#5C5D52">' + fmt(max) + '</text><text x="' + (pl - 10) + '" y="' + (y(min) + 5) + '" text-anchor="end" font-size="15" fill="#5C5D52">' + fmt(min) + '</text>';
+    for (i = 0; i < pts.length; i++) path += (i ? ' L' : 'M') + x(pts[i].d).toFixed(1) + ' ' + y(pts[i].v).toFixed(1);
     s += '<path d="' + path + '" fill="none" stroke="#6B6B55" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>';
-    for (i = 0; i < pts.length; i++) s += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(pts[i].v).toFixed(1) + '" r="5" fill="#6B6B55"/>';
-    s += '<text x="' + pl + '" y="' + (H - 10) + '" font-size="15" fill="#5C5D52">' + shortDate(pts[0].d) + '</text><text x="' + (W - pr) + '" y="' + (H - 10) + '" text-anchor="end" font-size="15" fill="#5C5D52">' + shortDate(pts[pts.length - 1].d) + '</text>';
+    for (i = 0; i < pts.length; i++) s += '<circle cx="' + x(pts[i].d).toFixed(1) + '" cy="' + y(pts[i].v).toFixed(1) + '" r="' + (i === bi ? 8 : 5) + '" fill="' + (i === bi ? '#A1A189' : '#6B6B55') + '" stroke="' + (i === bi ? '#6B6B55' : 'none') + '" stroke-width="3"/>';
+    var bx = x(pts[bi].d), anchor = bx > W - 120 ? 'end' : bx < pl + 60 ? 'start' : 'middle';
+    s += '<text x="' + bx.toFixed(1) + '" y="' + (y(pts[bi].v) - 16).toFixed(1) + '" text-anchor="' + anchor + '" font-size="17" font-weight="800" fill="#1E1F1A">Bestwert ' + fmt(pts[bi].v) + ' ' + unitTxt + '</text>';
     return s + '</svg>';
   }
 
